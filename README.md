@@ -9,7 +9,7 @@ Site 100 % statique : pas de compte, pas de serveur à héberger, pas d'étape d
 2. Saisissez sur l'un le code affiché sur l'autre (ou scannez le QR code, ou envoyez le lien).
 3. Déposez des fichiers, dans les deux sens.
 
-Un transfert coupé reprend où il en était tant que les deux pages restent ouvertes. Vitesse et temps restant s'affichent des deux côtés, par fichier et pour l'ensemble.
+Un transfert coupé reprend où il en était tant que les deux pages restent ouvertes. Vitesse et temps restant s'affichent des deux côtés, par fichier et pour l'ensemble, et la progression dans le titre de l'onglet. L'appareil qui reçoit accepte une fois ; les fichiers suivants de la même connexion arrivent sans redemander.
 
 L'interface est en français ou en anglais selon la langue du navigateur.
 
@@ -67,7 +67,7 @@ Il compte environ 36 bits. Les relais ne voient qu'un identifiant qui en est dé
 L'appareil qui affiche le code peut en ajouter un, demandé à l'autre avant toute connexion :
 
 - le contenu et les noms des fichiers sont chiffrés en AES-256-GCM, en plus du chiffrement de WebRTC, avec une clé tirée du mot de passe (PBKDF2, 1 million d'itérations) et propre à chaque connexion ;
-- chaque page prouve à l'autre qu'elle le connaît, sans l'envoyer ;
+- il n'est jamais envoyé, même haché : chaque page prouve à l'autre qu'elle le connaît, avec une valeur qui change à chaque connexion ;
 - après cinq erreurs, le code est remplacé.
 
 Donnez-le par un autre moyen que le lien, et choisissez une phrase plutôt qu'un mot court : quelqu'un qui a le code et se fait passer pour l'appareil d'en face pourrait enregistrer une tentative de connexion, puis essayer des mots de passe hors ligne. [pTransfer](https://github.com/andrewtheguy/ptransfer) utilise un échange (SPAKE2) qui empêche aussi cela.
@@ -75,9 +75,11 @@ Donnez-le par un autre moyen que le lien, et choisissez une phrase plutôt qu'un
 ### Bon à savoir
 
 - **Adresse IP** : les deux appareils voient celle de l'autre, comme dans toute connexion directe. Les relais et serveurs STUN voient celle de leurs visiteurs.
-- **Réception automatique** : un appareil connecté peut envoyer sans demander d'accord. Rien n'arrive dans vos téléchargements sans clic sur « Enregistrer », mais n'ouvrez pas un fichier inattendu.
+- **Accord avant réception** : rien n'est reçu avant un clic sur « Accepter », ni placé dans vos téléchargements avant « Enregistrer ». L'accord vaut pour toute la connexion ; il est redemandé si l'autre page est rechargée.
 - **Ordinateur partagé** : un fichier reçu reste dans le stockage interne du navigateur, non chiffré, jusqu'à la prochaine ouverture de peerdrop. Utilisez une fenêtre de navigation privée, qui efface tout à la fermeture.
+- **Mot de passe en mémoire** : la page qui affiche le code le garde en clair dans son onglet (`sessionStorage`), pour survivre à un rechargement, jusqu'à la fermeture de l'onglet.
 - **Liens inconnus** : un lien peerdrop connecte aussitôt à celui qui l'a créé. Pour envoyer un fichier, ouvrez la page vous-même.
+- **Autres sites** : intégrée dans un autre site, la page refuse de se connecter.
 - **Hébergement** : qui contrôle le compte GitHub contrôle le code servi. Les autres sites publiés sous le même `….github.io` partagent aussi le stockage du navigateur.
 
 Les bibliothèques sont incluses dans le dépôt, à version fixe : la page ne charge aucun script d'un autre site.

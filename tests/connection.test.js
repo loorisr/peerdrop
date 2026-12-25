@@ -130,3 +130,38 @@ test('un site qui a ouvert la page ne peut pas détourner les fichiers en attent
   await thief.waitForTimeout(500)
   assert.equal(await thief.locator('li').count(), 0)
 })
+
+test('intégrée dans un autre site, la page ne se connecte pas', async () => {
+  const thief = await newDevice()
+  const {hash} = new URL(thief.url())
+  const page = await newDevice()
+  await page.route('**/piege', route =>
+    route.fulfill({contentType: 'text/html', body: `<iframe src="${baseUrl}${hash}"></iframe>`})
+  )
+  await page.goto(baseUrl + 'piege')
+  const frame = page.frameLocator('iframe')
+  await frame.getByText("ne fonctionne pas à l'intérieur d'un autre site").waitFor()
+  assert.equal(await frame.locator('main').isVisible(), false)
+  // Changer l'adresse du cadre ne doit pas la réveiller.
+  await page.evaluate(url => (document.querySelector('iframe').src = url), `${baseUrl}#ABCDEFGH`)
+  await page.evaluate(url => (document.querySelector('iframe').src = url), baseUrl + hash)
+  await page.waitForTimeout(2500)
+  assert.equal(await thief.getAttribute('body', 'data-phase'), 'host')
+})
+
+test('versions différentes : signalé, rien ne part', async () => {
+  const host = await newDevice()
+  const file = await makeFile('version.bin', 10)
+  await send(host, file)
+  const guest = await newDevice()
+  await guest.route('**/js/transfer.js', async route => {
+    const response = await route.fetch()
+    const body = (await response.text()).replace(/PROTOCOL = \d+/, 'PROTOCOL = 1')
+    await route.fulfill({response, body})
+  })
+  await guest.goto(host.url())
+  await guest.reload()
+  for (const page of [host, guest]) await page.getByText('Rechargez la page sur chacun').waitFor()
+  await guest.waitForTimeout(300)
+  assert.equal(await guest.locator('li').count(), 0)
+})

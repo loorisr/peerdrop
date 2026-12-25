@@ -46,6 +46,7 @@ body {
 
 header,
 main,
+.framed,
 footer {
   width: 100%;
   max-width: 680px;
@@ -284,6 +285,32 @@ button.primary:hover {
 
 .unlock label {
   font-weight: 600;
+}
+
+.request {
+  margin-top: 20px;
+  padding-top: 20px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  border-top: 1.5px solid var(--line);
+}
+
+.request-text {
+  flex: 1 1 auto;
+  margin-right: 8px;
+  font-weight: 600;
+}
+
+.request p:last-child {
+  flex-basis: 100%;
+  color: var(--muted);
+}
+
+.framed {
+  display: grid;
+  gap: 8px;
 }
 
 .notice {

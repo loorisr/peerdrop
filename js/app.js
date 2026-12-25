@@ -4,7 +4,7 @@ import {locale, t, translatePage} from './i18n.js'
 import {openLink} from './link.js'
 import {SpeedMeter} from './speed.js'
 import {removeLeftovers} from './storage.js'
-import {Transfers, isFinal} from './transfer.js'
+import {PROTOCOL, Transfers, isFinal} from './transfer.js'
 
 const $ = id => document.getElementById(id)
 // Trystero met 23 s à conclure qu'un réseau bloque la connexion : on lui laisse le
@@ -37,7 +37,7 @@ const describeDevice = () => {
 
 // `session` identifie cette page : elle change au rechargement, ce qui permet à
 // l'autre côté de savoir s'il peut reprendre un transfert interrompu.
-const self = {session: crypto.randomUUID(), device: describeDevice()}
+const self = {session: crypto.randomUUID(), device: describeDevice(), protocol: PROTOCOL}
 
 const deviceName = ({browser, system} = {}) =>
   browser && system ? t('device', {browser, system}) : browser || system || t('unknownDevice')
@@ -75,7 +75,7 @@ const formatProgress = (bytes, size, meter) => {
 // --- Liste des fichiers ---
 
 // Motifs d'échec qui ont leur propre message ; `reason` peut venir de l'autre page.
-const FAILURES = new Set(['read', 'write', 'quota', 'too-big', 'gone'])
+const FAILURES = new Set(['read', 'write', 'quota', 'too-big', 'gone', 'refused'])
 
 const rows = new Map()
 const dirty = new Set()
@@ -95,7 +95,9 @@ const updateBatch = item => {
 }
 
 const transfers = new Transfers(item => {
-  if (!dirty.size) requestAnimationFrame(renderDirty)
+  // Pas requestAnimationFrame : il s'arrête quand l'onglet est caché, et c'est
+  // justement là que le titre sert.
+  if (!dirty.size) setTimeout(renderDirty, 30)
   dirty.add(item)
   updateBatch(item)
   updateTicker()
@@ -131,7 +133,10 @@ const describe = (item, meter) => {
   }
   if (item.state === 'cancelled') return `${size} · ${t('cancelled')}`
   if (item.state === 'failed') return t(FAILURES.has(item.reason) ? `failed-${item.reason}` : 'failed')
-  if (item.state === 'waiting') return `${size} · ${t('queued')}`
+  if (item.state === 'waiting') {
+    const isBlocked = item.direction === 'out' && phase === 'connected' && !transfers.isWelcome
+    return `${size} · ${t(isBlocked ? 'toAccept' : 'queued')}`
+  }
   return formatProgress(item.bytes, item.size, meter)
 }
 
@@ -153,6 +158,8 @@ const renderDirty = () => {
   dirty.clear()
   renderTotal('out')
   renderTotal('in')
+  renderRequest()
+  renderTitle()
   $('transfers').hidden = !rows.size
   $('save-all').hidden = unsaved().length < 2
 }
@@ -161,10 +168,16 @@ const batchFiles = direction =>
   [...batches[direction].items].filter(({state}) => state !== 'cancelled' && state !== 'failed')
 const sum = (items, key) => items.reduce((total, item) => total + item[key], 0)
 
+/** Rien à compter tant que la personne qui reçoit n'a pas accepté. */
+const startedFiles = direction => {
+  const isAllowed = direction === 'in' ? transfers.isAccepted : transfers.isWelcome
+  return phase === 'connected' && isAllowed ? batchFiles(direction) : []
+}
+
 const renderTotal = direction => {
-  const items = batchFiles(direction)
+  const items = startedFiles(direction)
   const box = $(`total-${direction}`)
-  box.hidden = phase !== 'connected' || items.length < 2
+  box.hidden = items.length < 2
   if (box.hidden) return
   const [text, progress] = box.children
   const [bytes, size] = [sum(items, 'bytes'), sum(items, 'size')]
@@ -176,6 +189,28 @@ const renderTotal = direction => {
   ].join(' · ')
   progress.max = size || 1
   progress.value = bytes
+}
+
+const renderRequest = () => {
+  const {offers} = transfers
+  $('request').hidden = phase !== 'connected' || !offers.length
+  if ($('request').hidden) return
+  const values = {count: offers.length, size: formatBytes(sum(offers, 'size'))}
+  const text = t(offers.length === 1 ? 'requestOne' : 'request', values)
+  // Réécrire le même texte le ferait relire par les lecteurs d'écran.
+  if ($('request-text').textContent !== text) $('request-text').textContent = text
+}
+
+const percent = new Intl.NumberFormat(locale, {style: 'percent'})
+const renderTitle = () => {
+  const items = [...startedFiles('out'), ...startedFiles('in')]
+  let status = ''
+  if (!$('request').hidden) status = t('requestTitle')
+  else if (items.length) {
+    const ratio = sum(items, 'bytes') / (sum(items, 'size') || 1)
+    status = percent.format(Math.floor(ratio * 100) / 100)
+  }
+  document.title = status ? `${status} – peerdrop` : 'peerdrop'
 }
 
 // La vitesse se mesure à intervalle fixe, et non à l'arrivée des données : c'est ce
@@ -275,8 +310,8 @@ const setPhase = (next, {device, isProtected = false} = {}) => {
   updateWakeLock()
   // Le temps passé déconnecté ne compte pas dans la vitesse.
   for (const {meter} of Object.values(batches)) meter.reset()
-  renderTotal('out')
-  renderTotal('in')
+  for (const item of transfers.items) if (!isFinal(item)) dirty.add(item)
+  renderDirty()
   $('host-view').hidden = phase !== 'host'
   $('link-view').hidden = phase === 'host'
   $('unlock-form').hidden = phase !== 'locked'
@@ -318,6 +353,7 @@ const connect = (nextCode, nextPhase) => {
       isPaired = true
       $('unlock-password').value = ''
       setPhase('connected', {device: remote.device, isProtected})
+      if (remote.protocol !== PROTOCOL) return setNotice(t('outdated'))
       transfers.attach({...connection, remoteSession: remote.session})
     },
     onLocked({remote, isRetry, unlock: answer}) {
@@ -414,6 +450,15 @@ $('share-link').addEventListener('click', () => {
   navigator.share({title: 'peerdrop', url: location.href}).catch(() => {})
 })
 
+$('accept').addEventListener('click', () => {
+  transfers.accept()
+  renderDirty()
+})
+$('refuse').addEventListener('click', () => {
+  transfers.refuse()
+  renderDirty()
+})
+
 // --- Choix des fichiers ---
 
 $('pick').addEventListener('click', () => $('file-input').click())
@@ -478,8 +523,15 @@ addEventListener('pagehide', () => link?.close())
 addEventListener('pageshow', event => {
   if (event.persisted) location.reload()
 })
-addEventListener('hashchange', connectFromUrl)
 
 translatePage()
-connectFromUrl()
-removeLeftovers().catch(console.warn)
+if (window.top === window) {
+  addEventListener('hashchange', connectFromUrl)
+  connectFromUrl()
+  removeLeftovers().catch(console.warn)
+} else {
+  // Un site qui intègre la page pourrait la connecter à son propre code et la
+  // recouvrir pour faire envoyer un fichier à l'insu de la personne.
+  document.querySelector('main').hidden = true
+  $('framed').hidden = false
+}

@@ -19,6 +19,12 @@
     <p data-i18n="tagline"></p>
   </header>
 
+  <!-- Affiché à la place du reste si un autre site intègre la page. -->
+  <div id="framed" class="framed" hidden>
+    <p data-i18n="framed"></p>
+    <p><a href="./" target="_blank" rel="noopener" data-i18n="openPage"></a></p>
+  </div>
+
   <main>
     <section class="card">
       <!-- Aucun appareil en face : mon code, ou celui de l'autre -->
@@ -63,6 +69,12 @@
           <input id="unlock-password" class="field" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go">
           <button id="unlock-button" class="primary" data-i18n="unlock"></button>
         </form>
+        <div id="request" class="request" hidden>
+          <p id="request-text" class="request-text" role="status"></p>
+          <button type="button" id="accept" class="primary" data-i18n="accept"></button>
+          <button type="button" id="refuse" data-i18n="refuse"></button>
+          <p data-i18n="requestHelp"></p>
+        </div>
       </div>
 
       <p id="notice" class="notice" role="status"></p>

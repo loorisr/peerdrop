@@ -87,7 +87,10 @@ const createMemoryBackend = size => {
 export const createSink = async (size, onWritten, onError) => {
   const backend = await (supportsDisk() ? createDiskBackend(size) : Promise.reject())
     .catch(() => createMemoryBackend(size))
-  let batch = new Uint8Array(BATCH_BYTES)
+  let pushed = 0
+  // Pas plus grand que nécessaire : beaucoup de petits fichiers s'ouvrent à la fois.
+  const createBatch = () => new Uint8Array(Math.min(BATCH_BYTES, size - pushed))
+  let batch = createBatch()
   let filled = 0
   let flushedAt = performance.now()
   let written = 0
@@ -97,7 +100,7 @@ export const createSink = async (size, onWritten, onError) => {
   const flush = () => {
     if (!filled) return
     const bytes = batch.subarray(0, filled)
-    batch = new Uint8Array(BATCH_BYTES)
+    batch = createBatch()
     filled = 0
     flushedAt = performance.now()
     queue = queue.then(async () => {
@@ -112,14 +115,15 @@ export const createSink = async (size, onWritten, onError) => {
   }
 
   return {
-    /** `bytes` : Uint8Array, copié avant le retour. */
+    /** `bytes` : Uint8Array, copié avant le retour. Jamais plus de `size` en tout. */
     push(bytes) {
       while (bytes.byteLength) {
-        const part = bytes.subarray(0, BATCH_BYTES - filled)
+        const part = bytes.subarray(0, batch.byteLength - filled)
         batch.set(part, filled)
         filled += part.byteLength
+        pushed += part.byteLength
         bytes = bytes.subarray(part.byteLength)
-        if (filled === BATCH_BYTES) flush()
+        if (filled === batch.byteLength) flush()
       }
       if (performance.now() - flushedAt >= BATCH_MS) flush()
     },

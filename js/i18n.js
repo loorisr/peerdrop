@@ -39,6 +39,16 @@ export const MESSAGES = {
     disconnect: 'Déconnecter',
     newCode: 'Nouveau code',
     confirmLeave: 'Interrompre les transferts en cours ?',
+    outdated: "Les deux appareils n'ont pas la même version de peerdrop. Rechargez la page sur chacun.",
+    framed: "Par sécurité, peerdrop ne fonctionne pas à l'intérieur d'un autre site.",
+    openPage: 'Ouvrir peerdrop',
+
+    request: 'Recevoir {count} fichiers ({size}) ?',
+    requestOne: 'Recevoir un fichier ({size}) ?',
+    requestHelp: 'Les suivants arriveront sans redemander, tant que cette connexion dure.',
+    requestTitle: 'À accepter',
+    accept: 'Accepter',
+    refuse: 'Refuser',
 
     'relay-failed': 'Impossible de joindre les relais de mise en relation. Vérifiez votre connexion à Internet, puis rechargez la page.',
     'peer-connect-failed': "L'autre appareil a été trouvé, mais un des deux réseaux bloque la connexion directe. Essayez avec les deux appareils sur le même Wi-Fi.",
@@ -59,6 +69,7 @@ export const MESSAGES = {
     saved: 'enregistré',
     cancelled: 'annulé',
     queued: 'en attente',
+    toAccept: "à accepter sur l'autre appareil",
     partial: '{done} sur {total}',
     remaining: '{time} restantes',
     remainingOne: '{time} restante',
@@ -71,6 +82,7 @@ export const MESSAGES = {
     'failed-quota': "Pas assez de place dans le navigateur qui reçoit. S'il est en navigation privée, essayez une fenêtre normale",
     'failed-too-big': 'Trop gros pour le navigateur qui reçoit',
     'failed-gone': "Interrompu : l'autre page a été rechargée",
+    'failed-refused': "Refusé par l'autre appareil",
     failed: 'Échec du transfert'
   },
   en: {
@@ -111,6 +123,16 @@ export const MESSAGES = {
     disconnect: 'Disconnect',
     newCode: 'New code',
     confirmLeave: 'Stop the transfers in progress?',
+    outdated: 'The two devices have different versions of peerdrop. Reload the page on both.',
+    framed: "For your safety, peerdrop doesn't work inside another site.",
+    openPage: 'Open peerdrop',
+
+    request: 'Receive {count} files ({size})?',
+    requestOne: 'Receive a file ({size})?',
+    requestHelp: 'Later ones will arrive without asking, for as long as this connection lasts.',
+    requestTitle: 'Accept files?',
+    accept: 'Accept',
+    refuse: 'Decline',
 
     'relay-failed': "Can't reach the relays that introduce the two devices. Check your Internet connection, then reload the page.",
     'peer-connect-failed': 'The other device was found, but one of the two networks blocks direct connections. Try with both devices on the same Wi-Fi.',
@@ -131,6 +153,7 @@ export const MESSAGES = {
     saved: 'saved',
     cancelled: 'cancelled',
     queued: 'waiting',
+    toAccept: 'waiting for the other device to accept',
     partial: '{done} of {total}',
     remaining: '{time} left',
     remainingOne: '{time} left',
@@ -143,6 +166,7 @@ export const MESSAGES = {
     'failed-quota': "Not enough room in the receiving browser. If it's in private browsing, try a normal window",
     'failed-too-big': 'Too big for the receiving browser',
     'failed-gone': 'Interrupted: the other page was reloaded',
+    'failed-refused': 'Declined by the other device',
     failed: 'Transfer failed'
   }
 }

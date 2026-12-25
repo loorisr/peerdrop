@@ -33,7 +33,8 @@ afterEach(async () => {
   for (const context of contexts) await context.close()
 })
 
-export const newDevice = async ({path = '', hash = '', init, locale = 'fr-FR'} = {}) => {
+/** `autoAccept` : accepte les fichiers dès que la page le demande. */
+export const newDevice = async ({path = '', hash = '', init, locale = 'fr-FR', autoAccept = true} = {}) => {
   const context = await browser.newContext({locale})
   contexts.push(context)
   context.setDefaultTimeout(15_000)
@@ -49,6 +50,12 @@ export const newDevice = async ({path = '', hash = '', init, locale = 'fr-FR'} =
       }
     }
   })
+  if (autoAccept) {
+    await context.addInitScript(() => {
+      const accept = () => document.querySelector('#request:not([hidden]) #accept')?.click()
+      new MutationObserver(accept).observe(document, {subtree: true, childList: true, attributes: true})
+    })
+  }
   if (init) await context.addInitScript(init)
   const page = await context.newPage()
   page.on('pageerror', error => assert.fail(error))

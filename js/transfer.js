@@ -9,8 +9,12 @@ import {createSink} from './storage.js'
 //   receveur → émetteur   {t:'done', id}
 //   les deux              {t:'cancel', id}  {t:'fail', id, reason}
 //
-// C'est le receveur qui demande : après une coupure, il redemande simplement la
-// suite à partir de ce qu'il a déjà.
+// C'est le receveur qui demande, une fois que la personne a accepté : après une
+// coupure, il redemande simplement la suite à partir de ce qu'il a déjà. Il demande
+// plusieurs petits fichiers d'avance, pour ne pas payer un aller-retour par fichier.
+
+/** À augmenter si deux versions ne se comprennent plus : elles se le signalent. */
+export const PROTOCOL = 2
 
 const READ_BYTES = 1024 * 1024
 // Tous les navigateurs acceptent des messages de 64 Ko, chiffrement compris.
@@ -26,6 +30,11 @@ const SEND_BUFFER_LOW = 1024 * 1024
 const MIN_WINDOW_BYTES = 1024 * 1024
 const MAX_WINDOW_BYTES = 16 * 1024 * 1024
 const WINDOW_GROWTH = 1 / 8
+
+// Demandes d'avance : de quoi remplir la plus grande fenêtre, sans ouvrir trop de
+// fichiers à la fois.
+const AHEAD_BYTES = MAX_WINDOW_BYTES
+const AHEAD_FILES = 64
 
 const FINAL_STATES = new Set(['done', 'cancelled', 'failed'])
 export const isFinal = item => FINAL_STATES.has(item.state)
@@ -51,11 +60,10 @@ export class Transfers {
   #onUpdate
   #outgoing = new Map()
   #incoming = new Map()
-  #channel = null
+  #link = null // Connexion en cours, voir `attach`.
   #remoteSession = null
-  #sending = null // {id, acked, wake}
-  #window = MIN_WINDOW_BYTES
-  #receiving = null // {item, started}
+  #isAccepted = false
+  #isWelcome = false
 
   constructor(onUpdate) {
     this.#onUpdate = onUpdate
@@ -65,29 +73,69 @@ export class Transfers {
     return [...this.#outgoing.values(), ...this.#incoming.values()]
   }
 
+  /** La personne a accepté les fichiers de la page d'en face. */
+  get isAccepted() {
+    return this.#isAccepted
+  }
+
+  /** La page d'en face a accepté les nôtres. */
+  get isWelcome() {
+    return this.#isWelcome
+  }
+
+  /** Fichiers proposés, en attente d'une réponse : `accept` ou `refuse`. */
+  get offers() {
+    if (this.#isAccepted) return []
+    return [...this.#incoming.values()].filter(({state}) => state === 'waiting')
+  }
+
+  /** Vaut aussi pour les fichiers suivants, tant que la même page est en face. */
+  accept() {
+    this.#isAccepted = true
+    this.#pullMore()
+  }
+
+  refuse() {
+    for (const item of this.offers) {
+      this.#post({t: 'fail', id: item.id, reason: 'refused'})
+      this.#end(item, {state: 'cancelled'})
+    }
+  }
+
   attach({channel, early, remoteSession}) {
     this.detach()
     if (this.#remoteSession && this.#remoteSession !== remoteSession) this.#forgetRemote()
     this.#remoteSession = remoteSession
-    this.#channel = channel
-    this.#window = MIN_WINDOW_BYTES
+    const link = {
+      channel,
+      // Émission
+      queue: [], // {item, from} demandés, pas encore commencés
+      flights: new Map(), // id → {sent, acked}, en octets, des fichiers commencés
+      window: MIN_WINDOW_BYTES,
+      isSending: false,
+      wake: null,
+      // Réception
+      pulled: new Set(), // demandés, pas encore reçus en entier
+      current: null // celui auquel appartiennent les blocs qui arrivent
+    }
+    this.#link = link
     channel.bufferedAmountLowThreshold = SEND_BUFFER_LOW
-    channel.onbufferedamountlow = () => this.#sending?.wake?.()
+    channel.onbufferedamountlow = () => link.wake?.()
     const receive = data => {
-      if (this.#channel !== channel) return
-      if (typeof data === 'string') this.#onMessage(JSON.parse(data))
-      else this.#onChunk(data instanceof ArrayBuffer ? new Uint8Array(data) : data)
+      if (this.#link !== link) return
+      if (typeof data === 'string') this.#onMessage(link, JSON.parse(data))
+      else this.#onChunk(link, data instanceof ArrayBuffer ? new Uint8Array(data) : data)
     }
     channel.onmessage = ({data}) => receive(data)
     early.forEach(receive)
     this.#offer([...this.#outgoing.values()].filter(item => !isFinal(item)))
-    this.#pullNext()
+    this.#pullMore()
   }
 
   detach() {
-    this.#channel = null
-    this.#stopSending()
-    this.#receiving = null
+    const link = this.#link
+    this.#link = null
+    link?.wake?.()
     for (const item of this.items) if (item.state === 'active') this.#update(item, {state: 'waiting'})
   }
 
@@ -122,6 +170,8 @@ export class Transfers {
     this.detach()
     for (const item of pending) this.#end(item, {state: 'cancelled'})
     this.#remoteSession = null
+    this.#isAccepted = false
+    this.#isWelcome = false
   }
 
   // --- commun ---
@@ -132,55 +182,58 @@ export class Transfers {
   }
 
   #post(message) {
-    if (this.#channel?.readyState === 'open') this.#channel.send(JSON.stringify(message))
+    const channel = this.#link?.channel
+    if (channel?.readyState === 'open') channel.send(JSON.stringify(message))
   }
 
   #end(item, changes) {
     if (isFinal(item)) return
     this.#update(item, changes)
+    const link = this.#link
     if (item.direction === 'out') {
       item.file = null
-      if (this.#sending?.id === item.id) this.#stopSending()
+      link?.flights.delete(item.id)
+      link?.wake?.()
     } else {
       if (item.state !== 'done') item.sink?.discard()
       item.sink = null
-      if (this.#receiving?.item === item) {
-        this.#receiving = null
-        this.#pullNext()
-      }
+      this.#release(item)
     }
   }
 
-  // La page d'en face a été rechargée : elle ne peut plus finir ses envois,
-  // et ne sait plus rien des nôtres.
+  // La page d'en face a été rechargée, ou c'en est une autre : elle ne peut plus
+  // finir ses envois, ne sait plus rien des nôtres, et doit être acceptée à nouveau.
   #forgetRemote() {
+    this.#isAccepted = false
+    this.#isWelcome = false
     for (const item of this.#incoming.values()) {
       if (item.state !== 'finishing') this.#end(item, {state: 'failed', reason: 'gone'})
     }
     for (const item of this.#outgoing.values()) if (!isFinal(item)) this.#update(item, {bytes: 0})
   }
 
-  #onMessage(message) {
+  #onMessage(link, message) {
     if (message.t === 'offer') return this.#onOffer(message.files)
     const item = this.#outgoing.get(message.id) ?? this.#incoming.get(message.id)
     if (!item) return
     if (message.t === 'cancel') return this.#end(item, {state: 'cancelled'})
     if (message.t === 'fail') return this.#end(item, {state: 'failed', reason: message.reason})
     if (item.direction === 'in') {
-      if (message.t === 'data' && this.#receiving?.item === item) this.#receiving.started = true
+      if (message.t === 'data') this.#onData(link, item, message.from)
       return
     }
     if (message.t === 'pull') {
-      if (isFinal(item)) this.#post({t: 'cancel', id: item.id})
-      else this.#stream(item, message.from)
+      this.#onWelcome()
+      if (isFinal(item)) return this.#post({t: 'cancel', id: item.id})
+      link.queue.push({item, from: message.from})
+      this.#sendQueue(link)
     } else if (message.t === 'ack') {
-      if (this.#sending?.id !== item.id) return
-      const written = message.bytes - this.#sending.acked
-      this.#window = Math.min(MAX_WINDOW_BYTES, this.#window + written * WINDOW_GROWTH)
-      this.#sending.acked = message.bytes
+      if (!link.flights.has(item.id)) return
+      this.#onWritten(link, item, message.bytes)
       this.#update(item, {bytes: message.bytes})
-      this.#sending.wake?.()
     } else if (message.t === 'done') {
+      this.#onWelcome()
+      this.#onWritten(link, item, item.size)
       this.#end(item, {state: 'done', bytes: item.size})
     }
   }
@@ -194,44 +247,67 @@ export class Transfers {
     }
   }
 
-  #stopSending() {
-    const run = this.#sending
-    this.#sending = null
-    run?.wake?.()
+  #onWelcome() {
+    if (this.#isWelcome) return
+    this.#isWelcome = true
+    for (const item of this.#outgoing.values()) if (!isFinal(item)) this.#onUpdate(item)
   }
 
-  async #stream(item, from) {
-    this.#stopSending()
-    const channel = this.#channel
-    const run = {id: item.id, acked: from, wake: null}
-    this.#sending = run
+  #onWritten(link, {id}, bytes) {
+    const flight = link.flights.get(id)
+    if (!flight) return
+    const growth = (bytes - flight.acked) * WINDOW_GROWTH
+    link.window = Math.min(MAX_WINDOW_BYTES, link.window + growth)
+    flight.acked = bytes
+    link.wake?.()
+  }
+
+  async #sendQueue(link) {
+    if (link.isSending) return
+    link.isSending = true
+    while (link.queue.length && this.#link === link) {
+      const {item, from} = link.queue.shift()
+      if (!isFinal(item)) await this.#stream(link, item, from)
+    }
+    link.isSending = false
+  }
+
+  async #stream(link, item, from) {
+    const {channel, flights} = link
     const {file} = item
+    const flight = {sent: from, acked: from}
+    flights.set(item.id, flight)
     const read = start => file.slice(start, start + READ_BYTES).arrayBuffer()
-    const isLive = () => this.#sending === run && channel.readyState === 'open'
-    const mustWait = offset =>
-      channel.bufferedAmount > SEND_BUFFER_HIGH || offset - run.acked > this.#window
+    const isLive = () =>
+      this.#link === link && channel.readyState === 'open' && flights.get(item.id) === flight
+    const mustWait = () => {
+      if (channel.bufferedAmount > SEND_BUFFER_HIGH) return true
+      let inFlight = 0
+      for (const {sent, acked} of flights.values()) inFlight += sent - acked
+      return inFlight > link.window
+    }
 
     this.#update(item, {state: 'active', bytes: from})
     this.#post({t: 'data', id: item.id, from})
     try {
-      let offset = from
-      let next = read(offset)
-      while (offset < file.size) {
+      let next = read(from)
+      while (flight.sent < file.size) {
         const block = await next
         if (!isLive()) return
         if (!block.byteLength) throw new Error('empty read')
         // Lit le bloc suivant pendant que celui-ci part.
-        next = read(offset + block.byteLength)
+        next = read(flight.sent + block.byteLength)
         next.catch(() => {})
         for (let start = 0; start < block.byteLength; start += CHUNK_BYTES) {
-          while (mustWait(offset + start)) {
-            await new Promise(resolve => (run.wake = resolve))
-            run.wake = null
+          while (mustWait()) {
+            await new Promise(resolve => (link.wake = resolve))
+            link.wake = null
             if (!isLive()) return
           }
-          channel.send(new Uint8Array(block, start, Math.min(CHUNK_BYTES, block.byteLength - start)))
+          const chunk = new Uint8Array(block, start, Math.min(CHUNK_BYTES, block.byteLength - start))
+          channel.send(chunk)
+          flight.sent += chunk.byteLength
         }
-        offset += block.byteLength
       }
     } catch (error) {
       if (!isLive()) return
@@ -268,16 +344,25 @@ export class Transfers {
       this.#incoming.set(id, item)
       this.#onUpdate(item)
     }
-    this.#pullNext()
+    this.#pullMore()
   }
 
-  async #pullNext() {
-    if (this.#receiving || !this.#channel) return
-    const item = [...this.#incoming.values()].find(({state}) => state === 'waiting')
-    if (!item) return
-    const slot = {item, started: false}
-    this.#receiving = slot
-    this.#update(item, {state: 'active'})
+  /** Demande les fichiers suivants, dans la limite de ce qu'on veut d'avance. */
+  #pullMore() {
+    const link = this.#link
+    if (!link || !this.#isAccepted) return
+    let ahead = 0
+    for (const {size, received} of link.pulled) ahead += size - received
+    for (const item of this.#incoming.values()) {
+      if (link.pulled.size >= AHEAD_FILES || ahead >= AHEAD_BYTES) return
+      if (item.state !== 'waiting' || link.pulled.has(item)) continue
+      link.pulled.add(item)
+      ahead += item.size - item.received
+      this.#pull(link, item)
+    }
+  }
+
+  async #pull(link, item) {
     try {
       item.opening ??= createSink(
         item.size,
@@ -297,15 +382,29 @@ export class Transfers {
       item.sink = null
       return
     }
-    if (this.#receiving !== slot) return
+    if (this.#link !== link) return
     if (item.received === item.size) this.#finishIncoming(item)
     else this.#post({t: 'pull', id: item.id, from: item.received})
   }
 
-  #onChunk(chunk) {
-    // Restes d'un fichier annulé entre-temps : rien ne les attend.
-    if (!this.#receiving?.started) return
-    const {item} = this.#receiving
+  /** Libère la place d'un fichier reçu ou abandonné. */
+  #release(item) {
+    const link = this.#link
+    if (!link) return
+    link.pulled.delete(item)
+    // Les blocs déjà en route d'un fichier annulé n'iront nulle part.
+    if (link.current === item) link.current = null
+    this.#pullMore()
+  }
+
+  #onData(link, item, from) {
+    const isExpected = link.pulled.has(item) && item.sink && from === item.received
+    link.current = isExpected ? item : null
+    if (isExpected) this.#update(item, {state: 'active'})
+  }
+
+  #onChunk({current: item}, chunk) {
+    if (!item) return
     item.received += chunk.byteLength
     if (item.received > item.size) return this.#failIncoming(item, new Error('size mismatch'))
     item.sink.push(chunk)
@@ -313,9 +412,8 @@ export class Transfers {
   }
 
   async #finishIncoming(item) {
-    this.#receiving = null
     this.#update(item, {state: 'finishing'})
-    this.#pullNext()
+    this.#release(item)
     try {
       const blob = await item.sink.finish()
       if (isFinal(item)) return
