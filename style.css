@@ -327,6 +327,11 @@ button.primary:hover {
   justify-content: space-between;
 }
 
+.total {
+  padding-bottom: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
 ul {
   padding: 0;
   list-style: none;

@@ -13,12 +13,19 @@ import {createSink} from './storage.js'
 // suite à partir de ce qu'il a déjà.
 
 const READ_BYTES = 1024 * 1024
-const MAX_CHUNK = 256 * 1024
-const SAFE_CHUNK = 64 * 1024 // accepté par tous les navigateurs
+// Tous les navigateurs acceptent des messages de 64 Ko, chiffrement compris.
+const CHUNK_BYTES = 60 * 1024
+// Fichiers annoncés par message, pour rester sous 64 Ko même avec des noms très longs.
+const OFFER_FILES = 30
 const SEND_BUFFER_HIGH = 4 * 1024 * 1024
 const SEND_BUFFER_LOW = 1024 * 1024
-// Données en vol au maximum : borne la RAM du receveur si son disque est lent.
-const WINDOW_BYTES = 16 * 1024 * 1024
+// Données en vol, pas encore écrites en face. Partir d'un coup avec beaucoup fait
+// perdre des paquets et bloque l'envoi une à trois secondes : la fenêtre commence
+// donc petite et grandit avec ce qui arrive. Son maximum borne la RAM du receveur.
+// Le minimum doit remplir un lot d'écriture (`BATCH_BYTES`), sinon rien n'est confirmé.
+const MIN_WINDOW_BYTES = 1024 * 1024
+const MAX_WINDOW_BYTES = 16 * 1024 * 1024
+const WINDOW_GROWTH = 1 / 8
 
 const FINAL_STATES = new Set(['done', 'cancelled', 'failed'])
 export const isFinal = item => FINAL_STATES.has(item.state)
@@ -45,9 +52,9 @@ export class Transfers {
   #outgoing = new Map()
   #incoming = new Map()
   #channel = null
-  #chunkBytes = SAFE_CHUNK
   #remoteSession = null
   #sending = null // {id, acked, wake}
+  #window = MIN_WINDOW_BYTES
   #receiving = null // {item, started}
 
   constructor(onUpdate) {
@@ -58,12 +65,12 @@ export class Transfers {
     return [...this.#outgoing.values(), ...this.#incoming.values()]
   }
 
-  attach({channel, early, maxMessageSize, remoteSession}) {
+  attach({channel, early, remoteSession}) {
     this.detach()
     if (this.#remoteSession && this.#remoteSession !== remoteSession) this.#forgetRemote()
     this.#remoteSession = remoteSession
     this.#channel = channel
-    this.#chunkBytes = Math.min(maxMessageSize || SAFE_CHUNK, MAX_CHUNK)
+    this.#window = MIN_WINDOW_BYTES
     channel.bufferedAmountLowThreshold = SEND_BUFFER_LOW
     channel.onbufferedamountlow = () => this.#sending?.wake?.()
     const receive = data => {
@@ -168,6 +175,8 @@ export class Transfers {
       else this.#stream(item, message.from)
     } else if (message.t === 'ack') {
       if (this.#sending?.id !== item.id) return
+      const written = message.bytes - this.#sending.acked
+      this.#window = Math.min(MAX_WINDOW_BYTES, this.#window + written * WINDOW_GROWTH)
       this.#sending.acked = message.bytes
       this.#update(item, {bytes: message.bytes})
       this.#sending.wake?.()
@@ -179,8 +188,10 @@ export class Transfers {
   // --- émission ---
 
   #offer(items) {
-    if (!items.length) return
-    this.#post({t: 'offer', files: items.map(({id, name, size, type}) => ({id, name, size, type}))})
+    const files = items.map(({id, name, size, type}) => ({id, name, size, type}))
+    for (let start = 0; start < files.length; start += OFFER_FILES) {
+      this.#post({t: 'offer', files: files.slice(start, start + OFFER_FILES)})
+    }
   }
 
   #stopSending() {
@@ -195,11 +206,10 @@ export class Transfers {
     const run = {id: item.id, acked: from, wake: null}
     this.#sending = run
     const {file} = item
-    const chunkBytes = this.#chunkBytes
     const read = start => file.slice(start, start + READ_BYTES).arrayBuffer()
     const isLive = () => this.#sending === run && channel.readyState === 'open'
     const mustWait = offset =>
-      channel.bufferedAmount > SEND_BUFFER_HIGH || offset - run.acked > WINDOW_BYTES
+      channel.bufferedAmount > SEND_BUFFER_HIGH || offset - run.acked > this.#window
 
     this.#update(item, {state: 'active', bytes: from})
     this.#post({t: 'data', id: item.id, from})
@@ -213,13 +223,13 @@ export class Transfers {
         // Lit le bloc suivant pendant que celui-ci part.
         next = read(offset + block.byteLength)
         next.catch(() => {})
-        for (let start = 0; start < block.byteLength; start += chunkBytes) {
+        for (let start = 0; start < block.byteLength; start += CHUNK_BYTES) {
           while (mustWait(offset + start)) {
             await new Promise(resolve => (run.wake = resolve))
             run.wake = null
             if (!isLive()) return
           }
-          channel.send(new Uint8Array(block, start, Math.min(chunkBytes, block.byteLength - start)))
+          channel.send(new Uint8Array(block, start, Math.min(CHUNK_BYTES, block.byteLength - start)))
         }
         offset += block.byteLength
       }

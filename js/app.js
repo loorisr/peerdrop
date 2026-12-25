@@ -2,6 +2,7 @@ import {encode} from '../vendor/uqr.js'
 import {CODE_LENGTH, cleanCode, formatCode, generateCode} from './code.js'
 import {locale, t, translatePage} from './i18n.js'
 import {openLink} from './link.js'
+import {SpeedMeter} from './speed.js'
 import {removeLeftovers} from './storage.js'
 import {Transfers, isFinal} from './transfer.js'
 
@@ -49,10 +50,26 @@ const formatBytes = bytes => {
   const power = bytes < 1000 ? 0 : Math.min(Math.floor(Math.log10(bytes) / 3), units.length - 1)
   return `${number.format(bytes / 1000 ** power)} ${units[power]}`
 }
-const formatDuration = seconds => {
-  if (seconds < 60) return `${Math.max(1, Math.round(seconds))} s`
-  if (seconds < 3600) return `${Math.round(seconds / 60)} min`
-  return `${Math.floor(seconds / 3600)} h ${Math.round((seconds % 3600) / 60)} min`
+const formatRemaining = seconds => {
+  const minutes = Math.round(seconds / 60)
+  const [count, time] =
+    seconds < 59.5
+      ? [Math.max(1, Math.round(seconds)), 's']
+      : minutes < 60
+        ? [minutes, 'min']
+        : [Math.floor(minutes / 60), minutes % 60 ? `h ${minutes % 60} min` : 'h']
+  const isOne = count === 1 && !time.includes(' ')
+  return t(isOne ? 'remainingOne' : 'remaining', {time: `${count} ${time}`})
+}
+/** « 12 Mo sur 40 Mo · 5 Mo/s · 6 s restantes » */
+const formatProgress = (bytes, size, meter) => {
+  const parts = [t('partial', {done: formatBytes(bytes), total: formatBytes(size)})]
+  if (meter.isStalled) parts.push(t('stalled'))
+  else if (meter.speed) {
+    parts.push(`${formatBytes(meter.speed)}/s`, formatRemaining((size - bytes) / meter.speed))
+  }
+  // Sur un écran étroit, passe à la ligne entre les parties et non avant une unité.
+  return parts.map(part => part.replaceAll(' ', '\u00a0')).join(' · ')
 }
 
 // --- Liste des fichiers ---
@@ -63,9 +80,25 @@ const FAILURES = new Set(['read', 'write', 'quota', 'too-big', 'gone'])
 const rows = new Map()
 const dirty = new Set()
 
+// Fichiers partis ensemble, dans chaque sens : du premier en attente au dernier fini.
+const batches = {
+  out: {items: new Set(), meter: new SpeedMeter()},
+  in: {items: new Set(), meter: new SpeedMeter()}
+}
+const updateBatch = item => {
+  const batch = batches[item.direction]
+  if (!isFinal(item)) batch.items.add(item)
+  else if ([...batch.items].every(isFinal)) {
+    batch.items.clear()
+    batch.meter.reset()
+  }
+}
+
 const transfers = new Transfers(item => {
   if (!dirty.size) requestAnimationFrame(renderDirty)
   dirty.add(item)
+  updateBatch(item)
+  updateTicker()
   updateWakeLock()
 })
 
@@ -87,22 +120,10 @@ const createRow = item => {
   )
   element.append(name, detail, button, progress)
   $('list').prepend(element)
-  return {element, detail, progress, button, speed: 0, sampledAt: 0, sampledBytes: 0}
+  return {element, detail, progress, button, meter: new SpeedMeter()}
 }
 
-const measureSpeed = (row, item) => {
-  const now = performance.now()
-  const elapsed = (now - row.sampledAt) / 1000
-  if (item.state !== 'active' || !row.sampledAt || item.bytes < row.sampledBytes) {
-    Object.assign(row, {speed: 0, sampledAt: now, sampledBytes: item.bytes})
-  } else if (elapsed >= 0.5) {
-    const speed = (item.bytes - row.sampledBytes) / elapsed
-    row.speed = row.speed ? row.speed * 0.7 + speed * 0.3 : speed
-    Object.assign(row, {sampledAt: now, sampledBytes: item.bytes})
-  }
-}
-
-const describe = (item, {speed}) => {
+const describe = (item, meter) => {
   const size = formatBytes(item.size)
   if (item.state === 'done') {
     if (item.direction === 'out') return `${size} · ${t('sent')}`
@@ -111,20 +132,17 @@ const describe = (item, {speed}) => {
   if (item.state === 'cancelled') return `${size} · ${t('cancelled')}`
   if (item.state === 'failed') return t(FAILURES.has(item.reason) ? `failed-${item.reason}` : 'failed')
   if (item.state === 'waiting') return `${size} · ${t('queued')}`
-  const parts = [t('partial', {done: formatBytes(item.bytes), total: size})]
-  if (speed) {
-    parts.push(`${formatBytes(speed)}/s`, formatDuration((item.size - item.bytes) / speed))
-  }
-  return parts.join(' · ')
+  return formatProgress(item.bytes, item.size, meter)
 }
 
 const renderDirty = () => {
   for (const item of dirty) {
     if (!rows.has(item.id)) rows.set(item.id, createRow(item))
     const row = rows.get(item.id)
-    measureSpeed(row, item)
+    if (item.state !== 'active') row.meter.reset()
+    else if (row.meter.isEmpty) row.meter.sample(item.bytes, performance.now())
     row.element.dataset.state = item.state
-    row.detail.textContent = describe(item, row)
+    row.detail.textContent = describe(item, row.meter)
     row.progress.value = item.state === 'done' ? row.progress.max : item.bytes
     row.progress.hidden = isFinal(item)
     const canSave = item.state === 'done' && item.direction === 'in'
@@ -133,8 +151,56 @@ const renderDirty = () => {
     row.button.classList.toggle('primary', canSave && !item.saved)
   }
   dirty.clear()
+  renderTotal('out')
+  renderTotal('in')
   $('transfers').hidden = !rows.size
   $('save-all').hidden = unsaved().length < 2
+}
+
+const batchFiles = direction =>
+  [...batches[direction].items].filter(({state}) => state !== 'cancelled' && state !== 'failed')
+const sum = (items, key) => items.reduce((total, item) => total + item[key], 0)
+
+const renderTotal = direction => {
+  const items = batchFiles(direction)
+  const box = $(`total-${direction}`)
+  box.hidden = phase !== 'connected' || items.length < 2
+  if (box.hidden) return
+  const [text, progress] = box.children
+  const [bytes, size] = [sum(items, 'bytes'), sum(items, 'size')]
+  const done = items.filter(({state}) => state === 'done').length
+  const index = Math.min(done + 1, items.length)
+  text.textContent = [
+    t(`total-${direction}`, {index, count: items.length}),
+    formatProgress(bytes, size, batches[direction].meter)
+  ].join(' · ')
+  progress.max = size || 1
+  progress.value = bytes
+}
+
+// La vitesse se mesure à intervalle fixe, et non à l'arrivée des données : c'est ce
+// qui permet de voir que plus rien n'arrive.
+const TICK_MS = 500
+let ticker = 0
+const tick = () => {
+  const now = performance.now()
+  for (const item of transfers.items) {
+    if (item.state !== 'active') continue
+    rows.get(item.id)?.meter.sample(item.bytes, now)
+    dirty.add(item)
+  }
+  for (const direction of ['out', 'in']) {
+    const items = batchFiles(direction)
+    if (items.some(({state}) => state === 'active')) {
+      batches[direction].meter.sample(sum(items, 'bytes'), now)
+    }
+  }
+  renderDirty()
+}
+const updateTicker = () => {
+  const isActive = transfers.items.some(({state}) => state === 'active')
+  if (isActive && !ticker) ticker = setInterval(tick, TICK_MS)
+  if (!isActive && ticker) ticker = clearInterval(ticker)
 }
 
 const unsaved = () =>
@@ -207,6 +273,10 @@ const setPhase = (next, {device, isProtected = false} = {}) => {
   clearTimeout(slowTimer)
   document.body.dataset.phase = phase
   updateWakeLock()
+  // Le temps passé déconnecté ne compte pas dans la vitesse.
+  for (const {meter} of Object.values(batches)) meter.reset()
+  renderTotal('out')
+  renderTotal('in')
   $('host-view').hidden = phase !== 'host'
   $('link-view').hidden = phase === 'host'
   $('unlock-form').hidden = phase !== 'locked'

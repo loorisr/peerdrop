@@ -5,6 +5,8 @@
 // on accumule des Blobs en mémoire.
 
 const BATCH_BYTES = 1024 * 1024
+// Sur un réseau lent, écrit sans attendre un lot plein : la progression suit.
+const BATCH_MS = 500
 const MEMORY_LIMIT = 2 * 1024 ** 3
 // L'origine xxx.github.io est partagée entre tous les sites du compte : tout
 // reste dans ce dossier, et le ménage ne touche à rien d'autre.
@@ -87,6 +89,7 @@ export const createSink = async (size, onWritten, onError) => {
     .catch(() => createMemoryBackend(size))
   let batch = new Uint8Array(BATCH_BYTES)
   let filled = 0
+  let flushedAt = performance.now()
   let written = 0
   let discarded = false
   let queue = Promise.resolve()
@@ -96,6 +99,7 @@ export const createSink = async (size, onWritten, onError) => {
     const bytes = batch.subarray(0, filled)
     batch = new Uint8Array(BATCH_BYTES)
     filled = 0
+    flushedAt = performance.now()
     queue = queue.then(async () => {
       if (discarded) return
       await backend.write(bytes)
@@ -117,6 +121,7 @@ export const createSink = async (size, onWritten, onError) => {
         bytes = bytes.subarray(part.byteLength)
         if (filled === BATCH_BYTES) flush()
       }
+      if (performance.now() - flushedAt >= BATCH_MS) flush()
     },
     async finish() {
       flush()

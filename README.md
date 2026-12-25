@@ -9,7 +9,7 @@ Site 100 % statique : pas de compte, pas de serveur à héberger, pas d'étape d
 2. Saisissez sur l'un le code affiché sur l'autre (ou scannez le QR code, ou envoyez le lien).
 3. Déposez des fichiers, dans les deux sens.
 
-Un transfert coupé reprend où il en était tant que les deux pages restent ouvertes.
+Un transfert coupé reprend où il en était tant que les deux pages restent ouvertes. Vitesse et temps restant s'affichent des deux côtés, par fichier et pour l'ensemble.
 
 L'interface est en français ou en anglais selon la langue du navigateur.
 
@@ -35,6 +35,7 @@ Les relais et serveurs STUN se changent dans [`js/config.js`](js/config.js).
 | `js/lock.js` | Mot de passe facultatif : clés et canal chiffré |
 | `js/transfer.js` | Protocole de transfert : reprise, annulation, contrôle de flux |
 | `js/storage.js` | Écriture sur disque pendant la réception |
+| `js/speed.js` | Vitesse et détection des blocages |
 | `js/app.js` | Interface |
 | `js/i18n.js` | Textes en français et en anglais |
 

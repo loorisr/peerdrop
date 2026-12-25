@@ -14,7 +14,7 @@ const MAX_ATTEMPTS = 5
  * `password` protège l'accès côté hôte : `null` pour aucun, une chaîne vide tant
  * qu'il n'est pas encore choisi (personne n'entre). `setPassword` le change.
  *
- * - `onConnect({channel, early, maxMessageSize, remote, isProtected})` : `channel`
+ * - `onConnect({channel, early, remote, isProtected})` : `channel`
  *   est ouvert des deux côtés, `early` contient les messages déjà arrivés dessus,
  *   `remote` est le `self` donné par l'autre page.
  * - `onLocked({remote, isRetry, unlock})` : l'hôte demande un mot de passe ; appeler
@@ -65,12 +65,10 @@ export const openLink = ({
   const finish = (peer, sealed = null) => {
     peer.connected = true
     const {connection, channel, early, remote} = peer
-    const {maxMessageSize} = connection.sctp ?? {}
-    if (!sealed) return onConnect({channel, early, maxMessageSize, remote, isProtected: false})
+    if (!sealed) return onConnect({channel, early, remote, isProtected: false})
     onConnect({
       channel: new SealedChannel({channel, early, ...sealed, onBroken: () => connection.close()}),
       early: [],
-      maxMessageSize: SealedChannel.maxMessageSize(maxMessageSize),
       remote,
       isProtected: true
     })

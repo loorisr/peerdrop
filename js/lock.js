@@ -8,11 +8,9 @@ import {stretch} from './code.js'
 // le code n'obtient donc rien à attaquer hors ligne auprès de l'hôte, seulement
 // quelques essais en direct.
 
-const TAG_BYTES = 16
 const TYPE_BYTES = 1
 const TYPE_TEXT = 0
 const TYPE_BINARY = 1
-const SAFE_MESSAGE_BYTES = 64 * 1024
 
 const encode = text => new TextEncoder().encode(text)
 const toHex = bytes => [...new Uint8Array(bytes)].map(b => b.toString(16).padStart(2, '0')).join('')
@@ -82,9 +80,6 @@ export class SealedChannel {
     channel.onmessage = ({data}) => this.#open(data)
     early.forEach(data => this.#open(data))
   }
-
-  static maxMessageSize = channelLimit =>
-    (channelLimit || SAFE_MESSAGE_BYTES) - TAG_BYTES - TYPE_BYTES
 
   get readyState() {
     return this.#channel.readyState
