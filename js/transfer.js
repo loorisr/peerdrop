@@ -66,7 +66,7 @@ export class Transfers {
     const receive = data => {
       if (this.#channel !== channel) return
       if (typeof data === 'string') this.#onMessage(JSON.parse(data))
-      else this.#onChunk(data)
+      else this.#onChunk(data instanceof ArrayBuffer ? new Uint8Array(data) : data)
     }
     channel.onmessage = ({data}) => receive(data)
     early.forEach(receive)

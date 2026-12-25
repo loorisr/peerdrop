@@ -9,6 +9,8 @@ Site 100 % statique : pas de compte, pas de serveur à héberger, pas d'étape d
 
 Un transfert coupé reprend où il en était tant que les deux pages restent ouvertes.
 
+L'interface est en français ou en anglais selon la langue du navigateur.
+
 ## Mise en ligne
 
 Dans **Settings → Pages**, choisir *Deploy from a branch*, puis la branche `main` et le dossier `/ (root)`.
@@ -28,9 +30,11 @@ Les relais et serveurs STUN se changent dans [`js/config.js`](js/config.js).
 | --- | --- |
 | `js/code.js` | Génération du code et dérivation du salon |
 | `js/link.js` | Connexion et reconnexion des deux pages |
+| `js/lock.js` | Mot de passe facultatif : clés et canal chiffré |
 | `js/transfer.js` | Protocole de transfert : reprise, annulation, contrôle de flux |
 | `js/storage.js` | Écriture sur disque pendant la réception |
 | `js/app.js` | Interface |
+| `js/i18n.js` | Textes en français et en anglais |
 
 ## Limites
 
@@ -43,7 +47,19 @@ Les relais et serveurs STUN se changent dans [`js/config.js`](js/config.js).
 
 Qui connaît le code peut se connecter : ne le partagez qu'avec le destinataire. Une fois deux appareils connectés, un troisième est refusé.
 
-Le code (environ 36 bits) n'est jamais publié. Les relais ne voient qu'un identifiant qui en est dérivé par PBKDF2 (1 million d'itérations), ce qui rend la recherche par force brute coûteuse, mais pas impossible pour un attaquant très motivé qui surveillerait les relais. Pour des données très sensibles, chiffrez le fichier avant de l'envoyer, ou utilisez un outil à échange authentifié comme [pTransfer](https://github.com/andrewtheguy/ptransfer).
+Le code (environ 36 bits) n'est jamais publié. Les relais ne voient qu'un identifiant qui en est dérivé par PBKDF2 (1 million d'itérations), ce qui rend la recherche par force brute coûteuse, mais pas impossible pour un attaquant très motivé qui surveillerait les relais.
+
+### Mot de passe
+
+L'appareil qui affiche le code peut ajouter un mot de passe, demandé à l'autre avant toute connexion. Il protège les fichiers même si quelqu'un d'autre a obtenu le code :
+
+- le contenu et les noms des fichiers sont chiffrés en AES-256-GCM, en plus du chiffrement de WebRTC, avec une clé tirée du mot de passe (PBKDF2, 1 million d'itérations) et propre à chaque connexion ;
+- chaque page prouve à l'autre qu'elle le connaît, sans l'envoyer ;
+- après cinq erreurs, le code est remplacé.
+
+Donnez-le par un autre moyen que le lien. Choisissez une phrase plutôt qu'un mot court : quelqu'un qui a le code et se fait passer pour l'appareil d'en face pourrait enregistrer une tentative de connexion, puis essayer des mots de passe hors ligne. [pTransfer](https://github.com/andrewtheguy/ptransfer) utilise un échange (SPAKE2) qui empêche aussi cela.
+
+Le mot de passe protège le trajet, pas le fichier une fois reçu : il est enregistré en clair chez le destinataire.
 
 ## Développement
 

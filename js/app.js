@@ -1,5 +1,6 @@
 import {encode} from '../vendor/uqr.js'
 import {CODE_LENGTH, cleanCode, formatCode, generateCode} from './code.js'
+import {locale, t, translatePage} from './i18n.js'
 import {openLink} from './link.js'
 import {removeLeftovers} from './storage.js'
 import {Transfers, isFinal} from './transfer.js'
@@ -9,7 +10,7 @@ const $ = id => document.getElementById(id)
 // temps de le dire avant de mettre en cause le code.
 const SLOW_CONNECT_MS = 26_000
 
-const deviceName = () => {
+const describeDevice = () => {
   const ua = navigator.userAgent
   const first = pairs => pairs.find(([pattern]) => pattern.test(ua))?.[1]
   const browser = first([
@@ -30,18 +31,21 @@ const deviceName = () => {
     [/CrOS/, 'ChromeOS'],
     [/Linux/, 'Linux']
   ])
-  return [browser, system].filter(Boolean).join(' sur ') || 'un navigateur'
+  return {browser, system}
 }
 
 // `session` identifie cette page : elle change au rechargement, ce qui permet à
 // l'autre côté de savoir s'il peut reprendre un transfert interrompu.
-const self = {session: crypto.randomUUID(), device: deviceName()}
+const self = {session: crypto.randomUUID(), device: describeDevice()}
+
+const deviceName = ({browser, system} = {}) =>
+  browser && system ? t('device', {browser, system}) : browser || system || t('unknownDevice')
 
 // --- Affichage des tailles et des durées ---
 
-const number = new Intl.NumberFormat('fr', {maximumSignificantDigits: 3})
+const number = new Intl.NumberFormat(locale, {maximumSignificantDigits: 3})
 const formatBytes = bytes => {
-  const units = ['o', 'Ko', 'Mo', 'Go', 'To']
+  const units = t('units').split(' ')
   const power = bytes < 1000 ? 0 : Math.min(Math.floor(Math.log10(bytes) / 3), units.length - 1)
   return `${number.format(bytes / 1000 ** power)} ${units[power]}`
 }
@@ -53,13 +57,8 @@ const formatDuration = seconds => {
 
 // --- Liste des fichiers ---
 
-const FAILURES = {
-  read: 'Lecture impossible : le fichier a été modifié ou déplacé',
-  write: "Écriture impossible sur l'appareil qui reçoit",
-  quota: "Pas assez de place dans le navigateur qui reçoit. S'il est en navigation privée, essayez une fenêtre normale",
-  'too-big': 'Trop gros pour le navigateur qui reçoit',
-  gone: "Interrompu : l'autre page a été rechargée"
-}
+// Motifs d'échec qui ont leur propre message ; `reason` peut venir de l'autre page.
+const FAILURES = new Set(['read', 'write', 'quota', 'too-big', 'gone'])
 
 const rows = new Map()
 const dirty = new Set()
@@ -80,7 +79,7 @@ const createRow = item => {
   detail.className = 'detail'
   const progress = document.createElement('progress')
   progress.max = item.size || 1
-  progress.setAttribute('aria-label', `Progression de ${item.name}`)
+  progress.setAttribute('aria-label', t('progress', {name: item.name}))
   const button = document.createElement('button')
   button.type = 'button'
   button.addEventListener('click', () =>
@@ -106,13 +105,13 @@ const measureSpeed = (row, item) => {
 const describe = (item, {speed}) => {
   const size = formatBytes(item.size)
   if (item.state === 'done') {
-    if (item.direction === 'out') return `${size} · envoyé`
-    return `${size} · ${item.saved ? 'enregistré' : 'reçu'}`
+    if (item.direction === 'out') return `${size} · ${t('sent')}`
+    return `${size} · ${t(item.saved ? 'saved' : 'received')}`
   }
-  if (item.state === 'cancelled') return `${size} · annulé`
-  if (item.state === 'failed') return FAILURES[item.reason] ?? 'Échec du transfert'
-  if (item.state === 'waiting') return `${size} · en attente`
-  const parts = [`${formatBytes(item.bytes)} sur ${size}`]
+  if (item.state === 'cancelled') return `${size} · ${t('cancelled')}`
+  if (item.state === 'failed') return t(FAILURES.has(item.reason) ? `failed-${item.reason}` : 'failed')
+  if (item.state === 'waiting') return `${size} · ${t('queued')}`
+  const parts = [t('partial', {done: formatBytes(item.bytes), total: size})]
   if (speed) {
     parts.push(`${formatBytes(speed)}/s`, formatDuration((item.size - item.bytes) / speed))
   }
@@ -130,7 +129,7 @@ const renderDirty = () => {
     row.progress.hidden = isFinal(item)
     const canSave = item.state === 'done' && item.direction === 'in'
     row.button.hidden = isFinal(item) && !canSave
-    row.button.textContent = canSave ? 'Enregistrer' : 'Annuler'
+    row.button.textContent = t(canSave ? 'save' : 'cancel')
     row.button.classList.toggle('primary', canSave && !item.saved)
   }
   dirty.clear()
@@ -166,16 +165,14 @@ $('save-all').addEventListener('click', async () => {
 
 // --- Mise en relation ---
 
-const LINK_ERRORS = {
-  'relay-failed': 'Impossible de joindre les relais de mise en relation. Vérifiez votre connexion à Internet, puis rechargez la page.',
-  'peer-connect-failed': "L'autre appareil a été trouvé, mais un des deux réseaux bloque la connexion directe. Essayez avec les deux appareils sur le même Wi-Fi.",
-  'room-full': 'Deux appareils utilisent déjà ce code. Créez-en un nouveau.',
-  'setup-failed': 'Ce navigateur ne permet pas la connexion directe. Essayez avec une version récente de Firefox, Chrome ou Safari.'
-}
+const LINK_ERRORS = new Set(['relay-failed', 'peer-connect-failed', 'room-full', 'setup-failed'])
 
 let link = null
 let code = ''
-let phase = '' // 'host' | 'joining' | 'connected' | 'lost'
+let phase = '' // 'host' | 'joining' | 'locked' | 'connected' | 'lost'
+// Un appareil a été connecté avec ce code : les fichiers en cours lui sont destinés.
+let isPaired = false
+let unlock = null // Répond à la demande de mot de passe en cours.
 let slowTimer = 0
 
 const setNotice = text => ($('notice').textContent = text)
@@ -193,72 +190,85 @@ const drawQr = text => {
   const svg = create('svg', {
     viewBox: `0 0 ${size} ${size}`,
     role: 'img',
-    'aria-label': 'QR code du lien',
+    'aria-label': t('qrLabel'),
     'shape-rendering': 'crispEdges'
   })
   svg.append(create('path', {d: path}))
   $('qr').replaceChildren(svg)
 }
 
-const setPhase = (next, device = '') => {
+/** Mot de passe de mon code : `null` si désactivé, vide s'il reste à choisir. */
+const hostPassword = () => ($('protect').checked ? $('host-password').value : null)
+
+const showHostNotice = () => setNotice(t(hostPassword() === '' ? 'passwordMissing' : 'waiting'))
+
+const setPhase = (next, {device, isProtected = false} = {}) => {
   phase = next
   clearTimeout(slowTimer)
   document.body.dataset.phase = phase
   updateWakeLock()
   $('host-view').hidden = phase !== 'host'
   $('link-view').hidden = phase === 'host'
-  $('drop-text').textContent =
-    phase === 'connected'
-      ? 'Déposez vos fichiers ici'
-      : "Déposez vos fichiers ici, ils partiront dès que l'autre appareil sera là"
+  $('unlock-form').hidden = phase !== 'locked'
+  $('drop-text').textContent = t(phase === 'connected' ? 'drop' : 'dropEarly')
   if (phase === 'host') {
     $('code').textContent = formatCode(code)
     drawQr(location.href)
-    setNotice("En attente de l'autre appareil…")
+    showHostNotice()
     return
   }
-  $('link-label').textContent = {
-    joining: 'Connexion en cours',
-    connected: 'Connecté à',
-    lost: 'Connexion perdue'
-  }[phase]
-  $('link-title').textContent = phase === 'connected' ? device : formatCode(code)
-  $('leave').textContent = {joining: 'Annuler', connected: 'Déconnecter', lost: 'Nouveau code'}[phase]
-  setNotice(
-    phase === 'lost' ? "Si l'autre appareil revient avec ce code, les transferts reprendront." : ''
-  )
-  if (phase === 'joining') {
-    slowTimer = setTimeout(
-      () => setNotice("Pas de réponse. Vérifiez le code, et que la page est toujours ouverte sur l'autre appareil."),
-      SLOW_CONNECT_MS
-    )
-  }
+  $('link-label').textContent = t(phase)
+  $('link-title').textContent = device ? deviceName(device) : formatCode(code)
+  $('leave').textContent = t({connected: 'disconnect', lost: 'newCode'}[phase] ?? 'cancel')
+  setNotice(phase === 'lost' ? t('lostHelp') : isProtected ? t('protected') : '')
+  if (phase === 'joining') slowTimer = setTimeout(() => setNotice(t('slow')), SLOW_CONNECT_MS)
 }
+
+// Pour retrouver son propre code, et sa protection, si on recharge la page.
+const HOSTED_KEY = 'peerdrop-hosted'
+const rememberHosted = () =>
+  sessionStorage.setItem(HOSTED_KEY, JSON.stringify({code, password: hostPassword()}))
+const recallHosted = () => JSON.parse(sessionStorage.getItem(HOSTED_KEY) ?? 'null')
 
 const connect = (nextCode, nextPhase) => {
   // Les fichiers restants étaient destinés à l'ancien appareil, pas au suivant. Avant
   // toute connexion, au contraire, ils attendent justement le prochain.
-  if (phase === 'connected' || phase === 'lost') transfers.cancelAll()
+  if (isPaired) transfers.cancelAll()
+  isPaired = false
   link?.close()
   code = nextCode
   history.replaceState(null, '', `#${code}`)
-  // Pour réafficher son propre code, et non « Connexion en cours », au rechargement.
-  if (nextPhase === 'host') sessionStorage.setItem('hosted-code', code)
+  if (nextPhase === 'host') rememberHosted()
   setPhase(nextPhase)
-  link = openLink(code, self, {
-    onConnect({remote, ...connection}) {
-      setPhase('connected', remote.device)
+  link = openLink({
+    code,
+    self,
+    password: nextPhase === 'host' ? hostPassword() : null,
+    onConnect({remote, isProtected, ...connection}) {
+      isPaired = true
+      $('unlock-password').value = ''
+      setPhase('connected', {device: remote.device, isProtected})
       transfers.attach({...connection, remoteSession: remote.session})
+    },
+    onLocked({remote, isRetry, unlock: answer}) {
+      setPhase('locked', {device: remote.device})
+      if (isRetry) setNotice(t('wrongPassword'))
+      unlock = answer
+      $('unlock-button').disabled = false
+      $('unlock-password').select()
+    },
+    onTooManyAttempts() {
+      connect(generateCode(), 'host')
+      setNotice(t('tooManyAttempts'))
     },
     onDisconnect() {
       transfers.detach()
-      setPhase('lost')
+      setPhase(isPaired ? 'lost' : 'joining')
     },
     onError(error) {
-      if (phase !== 'connected' && LINK_ERRORS[error]) {
-        clearTimeout(slowTimer)
-        setNotice(LINK_ERRORS[error])
-      }
+      if (phase === 'connected' || phase === 'locked' || !LINK_ERRORS.has(error)) return
+      clearTimeout(slowTimer)
+      setNotice(t(error))
     }
   })
 }
@@ -267,33 +277,63 @@ const connectFromUrl = () => {
   const fromUrl = cleanCode(location.hash)
   if (fromUrl.length !== CODE_LENGTH) return connect(generateCode(), 'host')
   if (fromUrl === code) return
-  connect(fromUrl, sessionStorage.getItem('hosted-code') === fromUrl ? 'host' : 'joining')
+  const hosted = recallHosted()
+  if (hosted?.code !== fromUrl) return connect(fromUrl, 'joining')
+  setProtection(hosted.password)
+  connect(fromUrl, 'host')
 }
+
+const setProtection = password => {
+  $('protect').checked = password !== null
+  $('host-password').value = password ?? ''
+  $('protection').hidden = password === null
+}
+
+$('protect').addEventListener('change', () => {
+  setProtection(hostPassword())
+  if ($('protect').checked) $('host-password').focus()
+  updateProtection()
+})
+$('host-password').addEventListener('input', () => updateProtection())
+const updateProtection = () => {
+  link.setPassword(hostPassword())
+  rememberHosted()
+  showHostNotice()
+}
+
+$('unlock-form').addEventListener('submit', event => {
+  event.preventDefault()
+  const password = $('unlock-password').value
+  if (!password) return
+  $('unlock-button').disabled = true
+  setNotice(t('unlocking'))
+  unlock(password)
+})
 
 $('join-code').addEventListener('input', ({target}) => {
   const typed = cleanCode(target.value)
   // Ne reformate pas pendant une correction au milieu du texte.
   if (target.selectionStart === target.value.length) target.value = formatCode(typed)
   if (typed.length !== CODE_LENGTH) return
-  if (typed === code) return setNotice("C'est le code de cette page : saisissez-le sur l'autre appareil.")
+  if (typed === code) return setNotice(t('ownCode'))
   target.value = ''
   connect(typed, 'joining')
 })
 $('join-form').addEventListener('submit', event => {
   event.preventDefault()
-  setNotice(`Un code comporte ${CODE_LENGTH} lettres.`)
+  setNotice(t('codeLength', {length: CODE_LENGTH}))
 })
 
 $('leave').addEventListener('click', () => {
   const pending = transfers.items.some(item => !isFinal(item))
-  if (phase === 'connected' && pending && !confirm('Interrompre les transferts en cours ?')) return
+  if (phase === 'connected' && pending && !confirm(t('confirmLeave'))) return
   connect(generateCode(), 'host')
 })
 
 $('copy-link').addEventListener('click', async ({target}) => {
   await navigator.clipboard.writeText(location.href)
-  target.textContent = 'Lien copié'
-  setTimeout(() => (target.textContent = 'Copier le lien'), 2000)
+  target.textContent = t('linkCopied')
+  setTimeout(() => (target.textContent = t('copyLink')), 2000)
 })
 $('share-link').hidden = !navigator.share
 $('share-link').addEventListener('click', () => {
@@ -326,7 +366,7 @@ addEventListener('drop', event => {
   const isFolder = item => item.webkitGetAsEntry?.()?.isDirectory
   const files = items.filter(item => !isFolder(item)).map(item => item.getAsFile())
   if (files.length < items.length) {
-    setNotice('Les dossiers ne peuvent pas être envoyés tels quels : compressez-les en .zip.')
+    setNotice(t('noFolders'))
   }
   transfers.send(files)
 })
@@ -367,5 +407,6 @@ addEventListener('pageshow', event => {
 })
 addEventListener('hashchange', connectFromUrl)
 
+translatePage()
 connectFromUrl()
 removeLeftovers().catch(console.warn)

@@ -26,21 +26,27 @@ export const cleanCode = input =>
 export const formatCode = code =>
   code.length > 4 ? `${code.slice(0, 4)}-${code.slice(4)}` : code
 
-/**
- * Transforme le code en identifiant de salon et en mot de passe.
- *
- * Trystero publie sur les relais un simple hash de l'identifiant de salon. Si
- * c'était le code lui-même, un relais curieux le retrouverait en quelques
- * secondes par force brute. La dérivation lente rend chaque essai coûteux.
- */
-export const deriveRoom = async code => {
+/** Dérivation volontairement lente, pour rendre chaque essai de force brute coûteux. */
+export const stretch = async (secret, purpose) => {
   const bytes = text => new TextEncoder().encode(text)
-  const key = await crypto.subtle.importKey('raw', bytes(code), 'PBKDF2', false, ['deriveBits'])
+  const key = await crypto.subtle.importKey('raw', bytes(secret), 'PBKDF2', false, ['deriveBits'])
   const bits = await crypto.subtle.deriveBits(
-    {name: 'PBKDF2', hash: 'SHA-256', salt: bytes(APP_ID), iterations: KDF_ITERATIONS},
+    {name: 'PBKDF2', hash: 'SHA-256', salt: bytes(`${APP_ID} ${purpose}`), iterations: KDF_ITERATIONS},
     key,
     256
   )
-  const hex = [...new Uint8Array(bits)].map(b => b.toString(16).padStart(2, '0')).join('')
-  return {roomId: hex.slice(0, 32), password: hex.slice(32)}
+  return new Uint8Array(bits)
+}
+
+/**
+ * Transforme le code en identifiant de salon et en clé de mise en relation.
+ *
+ * Trystero publie sur les relais un simple hash de l'identifiant de salon. Si
+ * c'était le code lui-même, un relais curieux le retrouverait en quelques
+ * secondes par force brute.
+ */
+export const deriveRoom = async code => {
+  const bytes = await stretch(code, 'room')
+  const hex = [...bytes].map(b => b.toString(16).padStart(2, '0')).join('')
+  return {roomId: hex.slice(0, 32), roomKey: hex.slice(32)}
 }

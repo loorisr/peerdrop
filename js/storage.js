@@ -108,8 +108,8 @@ export const createSink = async (size, onWritten, onError) => {
   }
 
   return {
-    push(chunk) {
-      let bytes = new Uint8Array(chunk)
+    /** `bytes` : Uint8Array, copié avant le retour. */
+    push(bytes) {
       while (bytes.byteLength) {
         const part = bytes.subarray(0, BATCH_BYTES - filled)
         batch.set(part, filled)

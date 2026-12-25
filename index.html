@@ -1,12 +1,13 @@
 <!doctype html>
-<html lang="fr">
+<!-- Les textes sont remplis par js/i18n.js, selon la langue du navigateur. -->
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src wss:; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="color-scheme" content="light dark">
-  <meta name="description" content="Envoyez des fichiers directement d'un navigateur à l'autre avec un simple code. Sans compte ni serveur.">
+  <meta name="description" content="Envoyez des fichiers directement d'un navigateur à l'autre. Send files straight from one browser to another.">
   <title>peerdrop</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
@@ -15,36 +16,53 @@
 <body>
   <header>
     <h1>peerdrop</h1>
-    <p>Vos fichiers, d'un navigateur à l'autre.</p>
+    <p data-i18n="tagline"></p>
   </header>
 
   <main>
-    <section class="envelope">
+    <section class="card">
       <!-- Aucun appareil en face : mon code, ou celui de l'autre -->
       <div id="host-view" class="host" hidden>
         <div class="address">
-          <h2>Votre code</h2>
+          <h2 data-i18n="yourCode"></h2>
           <output id="code" class="code"></output>
-          <p>À saisir sur l'autre appareil, ou scannez le QR code.</p>
+          <p data-i18n="codeHelp"></p>
           <div class="actions">
-            <button type="button" id="copy-link">Copier le lien</button>
-            <button type="button" id="share-link" hidden>Partager</button>
+            <button type="button" id="copy-link" data-i18n="copyLink"></button>
+            <button type="button" id="share-link" data-i18n="share" hidden></button>
           </div>
         </div>
         <div class="stamp-shadow"><div class="stamp" id="qr"></div></div>
-        <form id="join-form" class="join">
-          <label for="join-code">Vous avez reçu un code ?</label>
-          <input id="join-code" class="code-input" placeholder="XXXX-XXXX" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="go">
+
+        <div class="row">
+          <label class="check"><input type="checkbox" id="protect" autocomplete="off"><span data-i18n="protect"></span></label>
+          <div id="protection" class="protection" hidden>
+            <label for="host-password" data-i18n="password"></label>
+            <input id="host-password" class="field" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="protect-help">
+            <p id="protect-help" data-i18n="protectHelp"></p>
+          </div>
+        </div>
+
+        <form id="join-form" class="row">
+          <label for="join-code" data-i18n="haveCode"></label>
+          <input id="join-code" class="field code-input" placeholder="XXXX-XXXX" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="go">
         </form>
       </div>
 
       <!-- Connexion en cours, établie ou perdue -->
-      <div id="link-view" class="link" hidden>
-        <div>
-          <h2 id="link-label"></h2>
-          <p id="link-title" class="link-title"></p>
+      <div id="link-view" hidden>
+        <div class="link">
+          <div>
+            <h2 id="link-label"></h2>
+            <p id="link-title" class="link-title"></p>
+          </div>
+          <button type="button" id="leave"></button>
         </div>
-        <button type="button" id="leave"></button>
+        <form id="unlock-form" class="unlock" hidden>
+          <label for="unlock-password" data-i18n="password"></label>
+          <input id="unlock-password" class="field" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go">
+          <button id="unlock-button" class="primary" data-i18n="unlock"></button>
+        </form>
       </div>
 
       <p id="notice" class="notice" role="status"></p>
@@ -52,24 +70,24 @@
 
     <section id="drop" class="drop">
       <p id="drop-text"></p>
-      <button type="button" id="pick" class="primary">Choisir des fichiers</button>
+      <button type="button" id="pick" class="primary" data-i18n="pick"></button>
       <input type="file" id="file-input" multiple hidden>
     </section>
 
     <section id="transfers" class="transfers" hidden>
       <div class="transfers-head">
-        <h2>Fichiers</h2>
-        <button type="button" id="save-all" hidden>Tout enregistrer</button>
+        <h2 data-i18n="files"></h2>
+        <button type="button" id="save-all" data-i18n="saveAll" hidden></button>
       </div>
       <ul id="list"></ul>
     </section>
   </main>
 
   <footer>
-    <p>Les fichiers passent directement d'un appareil à l'autre, chiffrés. Gardez les deux pages ouvertes pendant le transfert.</p>
-    <p><a href="https://github.com/loorisr/peerdrop">Code source</a></p>
+    <p data-i18n="footer"></p>
+    <p><a href="https://github.com/loorisr/peerdrop" data-i18n="source"></a></p>
   </footer>
 
-  <noscript><p class="noscript">peerdrop a besoin de JavaScript.</p></noscript>
+  <noscript><p class="noscript">peerdrop a besoin de JavaScript. peerdrop needs JavaScript.</p></noscript>
 </body>
 </html>
