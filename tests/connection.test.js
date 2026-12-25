@@ -3,6 +3,7 @@ import {test} from 'node:test'
 import {
   MB,
   assertSaved,
+  baseUrl,
   makeFile,
   newDevice,
   pair,
@@ -105,4 +106,27 @@ test('langue du navigateur, anglais par défaut', async () => {
   const french = await newDevice()
   assert.equal(await french.getAttribute('html', 'lang'), 'fr')
   await french.getByRole('button', {name: 'Choisir des fichiers'}).waitFor()
+})
+
+test('un site qui a ouvert la page ne peut pas détourner les fichiers en attente', async () => {
+  const thief = await newDevice()
+  const {hash} = new URL(thief.url())
+  const context = (await newDevice()).context()
+  await context.route('http://evil.test/', route =>
+    route.fulfill({contentType: 'text/html', body: '<button>Ouvrir</button>'})
+  )
+  const evil = await context.newPage()
+  await evil.goto('http://evil.test/')
+  await evil.evaluate(url => {
+    document.querySelector('button').onclick = () => (window.opened = window.open(url))
+  }, baseUrl)
+  const [victim] = await Promise.all([context.waitForEvent('page'), evil.click('button')])
+  await phase(victim, 'host')
+  const file = await makeFile('prive.bin', MB)
+  await send(victim, file)
+  await evil.evaluate(url => (opened.location = url), baseUrl + hash)
+  await phase(thief, 'connected')
+  await rowState(victim, file.name, 'cancelled')
+  await thief.waitForTimeout(500)
+  assert.equal(await thief.locator('li').count(), 0)
 })

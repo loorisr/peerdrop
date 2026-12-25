@@ -1,6 +1,8 @@
 # peerdrop
 
-Transfert de fichiers directement d'un navigateur à l'autre, avec un code de 8 lettres.
+**→ [loorisr.github.io/peerdrop](https://loorisr.github.io/peerdrop/)**
+
+Transfert de fichiers directement d'un navigateur à l'autre, avec un code de 8 lettres et un mot de passe facultatif.
 Site 100 % statique : pas de compte, pas de serveur à héberger, pas d'étape de build.
 
 1. Ouvrez la page sur les deux appareils.
@@ -11,9 +13,9 @@ Un transfert coupé reprend où il en était tant que les deux pages restent ouv
 
 L'interface est en français ou en anglais selon la langue du navigateur.
 
-## Mise en ligne
+## Héberger sa propre copie
 
-Dans **Settings → Pages**, choisir *Deploy from a branch*, puis la branche `main` et le dossier `/ (root)`.
+Copiez le dépôt, puis changez `APP_ID` dans `js/config.js` et le lien « Code source » dans `index.html`. Dans **Settings → Pages**, choisir *Deploy from a branch*, puis la branche `main` et le dossier `/ (root)`.
 Avec un compte GitHub gratuit, le dépôt doit être public.
 
 ## Fonctionnement
@@ -45,21 +47,39 @@ Les relais et serveurs STUN se changent dans [`js/config.js`](js/config.js).
 
 ## Sécurité
 
-Qui connaît le code peut se connecter : ne le partagez qu'avec le destinataire. Une fois deux appareils connectés, un troisième est refusé.
+Convient aux échanges courants entre appareils ou avec des proches. Pour un contenu sensible, **ajoutez un mot de passe**. Le code n'a pas été audité par un tiers : pour un secret dont la fuite serait grave, chiffrez le fichier avant de l'envoyer.
 
-Le code (environ 36 bits) n'est jamais publié. Les relais ne voient qu'un identifiant qui en est dérivé par PBKDF2 (1 million d'itérations), ce qui rend la recherche par force brute coûteuse, mais pas impossible pour un attaquant très motivé qui surveillerait les relais.
+| Qui | Sans mot de passe | Avec mot de passe |
+| --- | --- | --- |
+| Relais, STUN, réseau Wi-Fi | Ne voient ni le code, ni les fichiers, ni leurs noms | Idem |
+| Quelqu'un qui a le code | **Peut se connecter à la place du destinataire**, ou s'intercaler entre les deux | Ne peut rien recevoir ni envoyer |
+| Troisième appareil | Refusé une fois les deux autres connectés | Idem |
 
-### Mot de passe
+### Le code
 
-L'appareil qui affiche le code peut ajouter un mot de passe, demandé à l'autre avant toute connexion. Il protège les fichiers même si quelqu'un d'autre a obtenu le code :
+Il donne accès au transfert : ne le partagez qu'avec le destinataire, et vérifiez que le nom d'appareil affiché est plausible (il est déclaré par l'autre page, ce n'est pas une preuve).
+
+Il compte environ 36 bits. Les relais ne voient qu'un identifiant qui en est dérivé par PBKDF2 (1 million d'itérations). Calculer cet identifiant pour tous les codes possibles demanderait de l'ordre de cent jours à une carte graphique haut de gamme de 2022, une seule fois pour tous les codes : hors de portée d'un curieux, pas d'un attaquant motivé qui exploiterait un relais. Le mot de passe protège aussi de ce cas.
+
+### Le mot de passe
+
+L'appareil qui affiche le code peut en ajouter un, demandé à l'autre avant toute connexion :
 
 - le contenu et les noms des fichiers sont chiffrés en AES-256-GCM, en plus du chiffrement de WebRTC, avec une clé tirée du mot de passe (PBKDF2, 1 million d'itérations) et propre à chaque connexion ;
 - chaque page prouve à l'autre qu'elle le connaît, sans l'envoyer ;
 - après cinq erreurs, le code est remplacé.
 
-Donnez-le par un autre moyen que le lien. Choisissez une phrase plutôt qu'un mot court : quelqu'un qui a le code et se fait passer pour l'appareil d'en face pourrait enregistrer une tentative de connexion, puis essayer des mots de passe hors ligne. [pTransfer](https://github.com/andrewtheguy/ptransfer) utilise un échange (SPAKE2) qui empêche aussi cela.
+Donnez-le par un autre moyen que le lien, et choisissez une phrase plutôt qu'un mot court : quelqu'un qui a le code et se fait passer pour l'appareil d'en face pourrait enregistrer une tentative de connexion, puis essayer des mots de passe hors ligne. [pTransfer](https://github.com/andrewtheguy/ptransfer) utilise un échange (SPAKE2) qui empêche aussi cela.
 
-Le mot de passe protège le trajet, pas le fichier une fois reçu : il est enregistré en clair chez le destinataire.
+### Bon à savoir
+
+- **Adresse IP** : les deux appareils voient celle de l'autre, comme dans toute connexion directe. Les relais et serveurs STUN voient celle de leurs visiteurs.
+- **Réception automatique** : un appareil connecté peut envoyer sans demander d'accord. Rien n'arrive dans vos téléchargements sans clic sur « Enregistrer », mais n'ouvrez pas un fichier inattendu.
+- **Ordinateur partagé** : un fichier reçu reste dans le stockage interne du navigateur, non chiffré, jusqu'à la prochaine ouverture de peerdrop. Utilisez une fenêtre de navigation privée, qui efface tout à la fermeture.
+- **Liens inconnus** : un lien peerdrop connecte aussitôt à celui qui l'a créé. Pour envoyer un fichier, ouvrez la page vous-même.
+- **Hébergement** : qui contrôle le compte GitHub contrôle le code servi. Les autres sites publiés sous le même `….github.io` partagent aussi le stockage du navigateur.
+
+Les bibliothèques sont incluses dans le dépôt, à version fixe : la page ne charge aucun script d'un autre site.
 
 ## Développement
 

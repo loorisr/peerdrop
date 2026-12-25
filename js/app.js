@@ -143,7 +143,7 @@ const unsaved = () =>
 const save = item => {
   // Un type actif (HTML, SVG…) ouvert depuis une URL blob s'exécuterait avec
   // l'origine du site : seuls les médias gardent leur type.
-  const isMedia = /^(image|video|audio)\/(?!svg)/.test(item.type)
+  const isMedia = /^(image|video|audio)\/(?!svg)/i.test(item.type)
   const type = isMedia ? item.type : 'application/octet-stream'
   item.url ??= URL.createObjectURL(new File([item.result], item.name, {type}))
   const link = document.createElement('a')
@@ -275,8 +275,11 @@ const connect = (nextCode, nextPhase) => {
 
 const connectFromUrl = () => {
   const fromUrl = cleanCode(location.hash)
+  if (code && fromUrl === code) return
+  // Un site qui a ouvert cette page peut en changer l'adresse à tout moment : les
+  // fichiers déjà choisis ne doivent pas partir vers le code qu'il impose.
+  transfers.cancelAll()
   if (fromUrl.length !== CODE_LENGTH) return connect(generateCode(), 'host')
-  if (fromUrl === code) return
   const hosted = recallHosted()
   if (hosted?.code !== fromUrl) return connect(fromUrl, 'joining')
   setProtection(hosted.password)

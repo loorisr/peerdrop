@@ -23,6 +23,9 @@ const WINDOW_BYTES = 16 * 1024 * 1024
 const FINAL_STATES = new Set(['done', 'cancelled', 'failed'])
 export const isFinal = item => FINAL_STATES.has(item.state)
 
+// Caractères invisibles qui inversent l'affichage : « fdp.exe » s'afficherait « exe.pdf ».
+const BIDI_CONTROLS = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g
+
 const isValidOffer = file =>
   typeof file?.id === 'string' &&
   typeof file.name === 'string' &&
@@ -240,7 +243,18 @@ export class Transfers {
         else if (isFinal(known)) this.#post({t: 'cancel', id})
         continue
       }
-      const item = {id, direction: 'in', name, size, type, bytes: 0, received: 0, state: 'waiting', opening: null, sink: null}
+      const item = {
+        id,
+        direction: 'in',
+        name: name.replace(BIDI_CONTROLS, ''),
+        size,
+        type,
+        bytes: 0,
+        received: 0,
+        state: 'waiting',
+        opening: null,
+        sink: null
+      }
       this.#incoming.set(id, item)
       this.#onUpdate(item)
     }

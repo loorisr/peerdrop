@@ -99,3 +99,26 @@ test('le ménage efface les fichiers des onglets fermés, pas ceux des onglets o
   await other.waitForTimeout(500)
   assert.equal(await sessions(other), 0)
 })
+
+test('nom trompeur et type actif neutralisés', async () => {
+  const [host, guest] = await pair()
+  // Avec ce caractère invisible, « exe.pdf » s'afficherait à la place de « fdp.exe ».
+  await host.setInputFiles('#file-input', {
+    name: 'facture\u202Efdp.exe',
+    mimeType: 'image/SVG+xml',
+    buffer: Buffer.from('<svg/>')
+  })
+  await rowState(guest, 'facturefdp.exe', 'done')
+  await guest.evaluate(() => {
+    const create = URL.createObjectURL
+    URL.createObjectURL = file => {
+      window.savedType = file.type
+      return create.call(URL, file)
+    }
+  })
+  await Promise.all([
+    guest.waitForEvent('download'),
+    row(guest, 'facturefdp.exe').getByRole('button', {name: 'Enregistrer'}).click()
+  ])
+  assert.equal(await guest.evaluate(() => savedType), 'application/octet-stream')
+})
