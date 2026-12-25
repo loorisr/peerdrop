@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src wss:; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="Envoyez des fichiers directement d'un navigateur à l'autre avec un simple code. Sans compte ni serveur.">
+  <title>peerdrop</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <header>
+    <h1>peerdrop</h1>
+    <p>Vos fichiers, d'un navigateur à l'autre.</p>
+  </header>
+
+  <main>
+    <section class="envelope">
+      <!-- Aucun appareil en face : mon code, ou celui de l'autre -->
+      <div id="host-view" class="host" hidden>
+        <div class="address">
+          <h2>Votre code</h2>
+          <output id="code" class="code"></output>
+          <p>À saisir sur l'autre appareil, ou scannez le QR code.</p>
+          <div class="actions">
+            <button type="button" id="copy-link">Copier le lien</button>
+            <button type="button" id="share-link" hidden>Partager</button>
+          </div>
+        </div>
+        <div class="stamp-shadow"><div class="stamp" id="qr"></div></div>
+        <form id="join-form" class="join">
+          <label for="join-code">Vous avez reçu un code ?</label>
+          <input id="join-code" class="code-input" placeholder="XXXX-XXXX" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="go">
+        </form>
+      </div>
+
+      <!-- Connexion en cours, établie ou perdue -->
+      <div id="link-view" class="link" hidden>
+        <div>
+          <h2 id="link-label"></h2>
+          <p id="link-title" class="link-title"></p>
+        </div>
+        <button type="button" id="leave"></button>
+      </div>
+
+      <p id="notice" class="notice" role="status"></p>
+    </section>
+
+    <section id="drop" class="drop">
+      <p id="drop-text"></p>
+      <button type="button" id="pick" class="primary">Choisir des fichiers</button>
+      <input type="file" id="file-input" multiple hidden>
+    </section>
+
+    <section id="transfers" class="transfers" hidden>
+      <div class="transfers-head">
+        <h2>Fichiers</h2>
+        <button type="button" id="save-all" hidden>Tout enregistrer</button>
+      </div>
+      <ul id="list"></ul>
+    </section>
+  </main>
+
+  <footer>
+    <p>Les fichiers passent directement d'un appareil à l'autre, chiffrés. Gardez les deux pages ouvertes pendant le transfert.</p>
+    <p><a href="https://github.com/loorisr/peerdrop">Code source</a></p>
+  </footer>
+
+  <noscript><p class="noscript">peerdrop a besoin de JavaScript.</p></noscript>
+</body>
+</html>
